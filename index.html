@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MineDrop Mini</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; font-family: -apple-system, sans-serif; }
+body {
+    background: linear-gradient(135deg, #1a1a2e, #16213e, #0f3460);
+    color: #fff; min-height: 100vh; padding: 16px;
+    display: flex; flex-direction: column; align-items: center;
+}
+.header { text-align: center; margin-bottom: 16px; }
+.balance {
+    font-size: 24px; font-weight: bold; padding: 8px 24px;
+    background: rgba(255,255,255,0.1); border-radius: 12px;
+    margin-top: 8px;
+}
+.roulette {
+    width: 280px; height: 120px; overflow: hidden;
+    background: rgba(0,0,0,0.4); border-radius: 16px;
+    border: 2px solid #e94560; position: relative; margin: 20px 0;
+    display: flex; align-items: center; justify-content: center;
+}
+.roulette::before, .roulette::after {
+    content: ''; position: absolute; top: 0; height: 100%; width: 40px; z-index: 2;
+}
+.roulette::before { left: 0; background: linear-gradient(90deg, #0f3460, transparent); }
+.roulette::after { right: 0; background: linear-gradient(-90deg, #0f3460, transparent); }
+.reel { display: flex; gap: 8px; }
+.item {
+    min-width: 100px; height: 100px; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(255,255,255,0.05); border-radius: 12px;
+    font-size: 32px; flex-shrink: 0;
+}
+.item .name { font-size: 10px; margin-top: 4px; text-align: center; }
+.rarity-common { border: 2px solid #aaa; }
+.rarity-rare { border: 2px solid #4a9eff; box-shadow: 0 0 10px #4a9eff; }
+.rarity-epic { border: 2px solid #a855f7; box-shadow: 0 0 10px #a855f7; }
+.rarity-legendary { border: 2px solid #ffd700; box-shadow: 0 0 20px #ffd700; }
+.buttons { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 320px; }
+button {
+    padding: 16px; border: none; border-radius: 12px;
+    font-size: 16px; font-weight: bold; cursor: pointer;
+    transition: transform 0.1s;
+}
+button:active { transform: scale(0.97); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-case { background: linear-gradient(135deg, #e94560, #c73656); color: #fff; }
+.btn-premium { background: linear-gradient(135deg, #f39c12, #e67e22); color: #fff; }
+.btn-buy { background: linear-gradient(135deg, #3498db, #2980b9); color: #fff; }
+.btn-daily { background: linear-gradient(135deg, #2ecc71, #27ae60); color: #fff; }
+.btn-inv { background: linear-gradient(135deg, #8e44ad, #6c3483); color: #fff; }
+.result {
+    margin-top: 16px; font-size: 18px; text-align: center;
+    min-height: 60px; padding: 8px;
+}
+.inventory {
+    margin-top: 16px; width: 100%; max-width: 320px;
+    background: rgba(0,0,0,0.3); border-radius: 12px; padding: 12px;
+    display: none; max-height: 300px; overflow-y: auto;
+}
+.inventory h3 { margin-bottom: 8px; }
+.inv-item { display: flex; gap: 8px; padding: 6px; border-bottom: 1px solid rgba(255,255,255,0.1); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="header">
+    <h2>⛏️ MineDrop Mini</h2>
+    <div class="balance">💎 <span id="crystals">...</span></div>
+</div>
+
+<div class="roulette"><div class="reel" id="reel"></div></div>
+
+<div class="result" id="result">Загрузка...</div>
+
+<div class="buttons">
+    <button class="btn-case" id="btn-case" onclick="openCase('normal')">📦 Обычный кейс (100 💎)</button>
+    <button class="btn-premium" id="btn-premium" onclick="openCase('premium')">💠 Премиум кейс (300 💎)</button>
+    <button class="btn-daily" id="btn-daily" onclick="claimDaily()">🎁 Ежедневный бонус (+50 💎)</button>
+    <button class="btn-buy" onclick="topUp()">💳 Пополнить баланс</button>
+    <button class="btn-inv" onclick="toggleInventory()">🎒 Инвентарь</button>
+</div>
+
+<div class="inventory" id="inventory"></div>
+
+<script>
+const tg = window.Telegram.WebApp;
+tg.ready();
+tg.expand();
+
+const API = window.location.origin + '/api';
+const INIT_DATA = tg.initData;
+
+const LOOT = [
+    { name: "Дерево", emoji: "🪵", rarity: "common" },
+    { name: "Хлеб", emoji: "🍞", rarity: "common" },
+    { name: "Камень", emoji: "🪨", rarity: "common" },
+    { name: "Уголь", emoji: "⚫", rarity: "common" },
+    { name: "Железный меч", emoji: "⚔️", rarity: "rare" },
+    { name: "Золотая броня", emoji: "🛡️", rarity: "rare" },
+    { name: "Лук", emoji: "🏹", rarity: "rare" },
+    { name: "Алмаз", emoji: "💎", rarity: "epic" },
+    { name: "Зачарованный меч", emoji: "🗡️", rarity: "epic" },
+    { name: "Зелье силы", emoji: "🧪", rarity: "epic" },
+    { name: "Корона MineDrop", emoji: "👑", rarity: "legendary" },
+    { name: "Незеритовый меч", emoji: "🔱", rarity: "legendary" },
+];
+const PREMIUM_LOOT = [
+    { name: "Алмаз", emoji: "💎", rarity: "epic" },
+    { name: "Зачарованный меч", emoji: "🗡️", rarity: "epic" },
+    { name: "Зелье силы", emoji: "🧪", rarity: "epic" },
+    { name: "Корона MineDrop", emoji: "👑", rarity: "legendary" },
+    { name: "Незеритовый меч", emoji: "🔱", rarity: "legendary" },
+    { name: "Железный меч", emoji: "⚔️", rarity: "rare" },
+    { name: "Золотая броня", emoji: "🛡️", rarity: "rare" },
+];
+const RARITY_LABEL = {
+    common: "⚪ Обычный", rare: "🔵 Редкий",
+    epic: "🟣 Эпический", legendary: "🟡 Легендарный"
+};
+
+let state = { crystals: 0, last_daily: null, items: [], case_price: 100, premium_case_price: 300, daily_bonus: 50 };
+let busy = false;
+
+async function apiPost(path, body = {}) {
+    const res = await fetch(API + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Init-Data': INIT_DATA },
+        body: JSON.stringify(body)
+    });
+    return res.json();
+}
+
+function updateUI() {
+    document.getElementById('crystals').textContent = state.crystals;
+    const caseBtn = document.getElementById('btn-case');
+    const premBtn = document.getElementById('btn-premium');
+    caseBtn.textContent = `📦 Обычный кейс (${state.case_price} 💎)`;
+    premBtn.textContent = `💠 Премиум кейс (${state.premium_case_price} 💎)`;
+    caseBtn.disabled = busy || state.crystals < state.case_price;
+    premBtn.disabled = busy || state.crystals < state.premium_case_price;
+    document.getElementById('btn-daily').textContent = `🎁 Ежедневный бонус (+${state.daily_bonus} 💎)`;
+    renderInventory();
+}
+
+function showResult(html, type) {
+    const el = document.getElementById('result');
+    el.innerHTML = html;
+    el.style.color = type === 'legendary' ? '#ffd700' :
+                     type === 'epic' ? '#a855f7' :
+                     type === 'rare' ? '#4a9eff' :
+                     type === 'error' ? '#e94560' : '#fff';
+}
+
+async function loadState() {
+    const res = await apiPost('/state');
+    if (!res.ok) { showResult('❌ Ошибка авторизации', 'error'); return; }
+    state = { ...state, ...res };
+    if (res.is_new) {
+        showResult(`🎁 Добро пожаловать! +${res.crystals} 💎`, 'rare');
+    } else {
+        showResult('Нажми кнопку, чтобы открыть кейс', '');
+    }
+    updateUI();
+}
+
+async function openCase(type) {
+    if (busy) return;
+    busy = true; updateUI();
+    const premium = type === 'premium';
+    const price = premium ? state.premium_case_price : state.case_price;
+    if (state.crystals < price) { busy = false; updateUI(); return; }
+
+    state.crystals -= price;
+    updateUI();
+    tg.HapticFeedback?.impactOccurred('medium');
+
+    const res = await apiPost('/open_case', { premium });
+    if (!res.ok) {
+        showResult('❌ ' + res.error, 'error');
+        busy = false;
+        loadState();
+        return;
+    }
+    state.crystals = res.crystals;
+
+    const table = premium ? PREMIUM_LOOT : LOOT;
+    const reel = document.getElementById('reel');
+    reel.style.transition = 'none';
+    reel.style.transform = 'translateX(0)';
+    reel.innerHTML = '';
+    for (let i = 0; i < 30; i++) {
+        const it = table[Math.floor(Math.random() * table.length)];
+        reel.innerHTML += `<div class="item rarity-${it.rarity}">${it.emoji}<div class="name">${it.name}</div></div>`;
+    }
+    const f = res.item;
+    reel.innerHTML += `<div class="item rarity-${f.rarity}">${f.emoji}<div class="name">${f.name}</div></div>`;
+    showResult('🎰 Крутим...', 'spin');
+
+    await new Promise(r => setTimeout(r, 50));
+    const itemW = 108;
+    const targetX = -(30 * itemW) + (140 - 50);
+    reel.style.transition = 'transform 3.5s cubic-bezier(0.15, 1, 0.3, 1)';
+    reel.style.transform = `translateX(${targetX}px)`;
+
+    setTimeout(() => {
+        showResult(`${f.emoji} <b>${f.name}</b><br><small>${RARITY_LABEL[f.rarity]}</small>`, f.rarity);
+        tg.HapticFeedback?.notificationOccurred(f.rarity === 'legendary' ? 'success' : 'warning');
+        busy = false;
+        loadState();
+    }, 3600);
+}
+
+async function claimDaily() {
+    if (busy) return;
+    busy = true;
+    const res = await apiPost('/daily');
+    busy = false;
+    if (!res.ok) { showResult('⏳ ' + res.error, 'error'); return; }
+    state.crystals = res.crystals;
+    updateUI();
+    showResult(`🎁 +${res.bonus} 💎 Получено!`, 'rare');
+    tg.HapticFeedback?.notificationOccurred('success');
+}
+
+async function topUp() {
+    const res = await apiPost('/topup');
+    if (!res.ok) { tg.showAlert('Ошибка'); return; }
+    tg.openTelegramLink(`https://t.me/${res.bot_username}?start=topup`);
+    tg.HapticFeedback?.impactOccurred('light');
+}
+
+function toggleInventory() {
+    const inv = document.getElementById('inventory');
+    inv.style.display = inv.style.display === 'block' ? 'none' : 'block';
+}
+
+function renderInventory() {
+    const inv = document.getElementById('inventory');
+    if (!state.items || !state.items.length) {
+        inv.innerHTML = '<h3>🎒 Инвентарь</h3><p style="opacity:0.6;font-size:13px;">Пусто. Открой кейс!</p>';
+        return;
+    }
+    inv.innerHTML = '<h3>🎒 Инвентарь</h3>' + state.items.map(i =>
+        `<div class="inv-item">${i.emoji} <span>${i.name}</span> <span style="margin-left:auto;opacity:0.6;">${RARITY_LABEL[i.rarity]}</span></div>`
+    ).join('');
+}
+
+updateUI();
+loadState();
+</script>
+</body>
+</html>
